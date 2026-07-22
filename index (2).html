@@ -1,0 +1,393 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Website for detecting vehicles for Diddy</title>
+
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@200;300;400&family=Noto+Sans+Thai:wght@200;300;400&display=swap" rel="stylesheet">
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            font-family: 'Montserrat', 'Noto Sans Thai', sans-serif;
+            letter-spacing: 0.5px;
+            -webkit-tap-highlight-color: transparent;
+        }
+
+        body {
+            background: #F8F9FA;
+            color: #1E293B;
+            min-height: 100vh;
+            text-align: center;
+        }
+
+        header {
+            padding: 18px 20px;
+            background: #FFFFFF;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05);
+        }
+
+        h1 {
+            color: #0F172A;
+            font-weight: 200; 
+            font-size: clamp(1.3rem, 5vw, 2.2rem);
+            line-height: 1.3;
+        }
+
+        header p {
+            margin-top: 4px;
+            font-size: clamp(0.85rem, 3vw, 1rem);
+            color: #64748B;
+        }
+
+        .container {
+            padding: 12px;
+        }
+
+        .camera-box {
+            position: relative;
+            width: 100%;
+            max-width: 700px;
+            margin: auto;
+        }
+
+        video {
+            width: 100%;
+            border-radius: 15px; 
+            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.05);
+            display: block;
+            max-height: 70vh;
+            object-fit: cover;
+        }
+
+        canvas {
+            position: absolute;
+            left: 0;
+            top: 0;
+            width: 100%;
+            height: 100%;
+            max-height: 70vh;
+            object-fit: cover;
+            border-radius: 15px;
+            pointer-events: none;
+        }
+
+        .controls {
+            margin-top: 12px;
+            display: flex;
+            justify-content: center;
+            gap: 8px;
+            flex-wrap: wrap;
+        }
+
+        .btn {
+            background: #FFFFFF;
+            border: 1px solid #CBD5E1;
+            color: #1E293B;
+            padding: 10px 16px;
+            border-radius: 10px;
+            cursor: pointer;
+            font-size: 0.95rem;
+            font-weight: 500;
+            transition: all 0.2s;
+            min-height: 44px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            flex: 1 1 auto;
+        }
+
+        .btn:hover {
+            background: #F1F5F9;
+            border-color: #94A3B8;
+        }
+
+        .btn:active {
+            background: #E2E8F0;
+            transform: scale(0.98);
+        }
+
+        .result {
+            margin-top: 15px;
+            background: #FFFFFF;
+            padding: 18px 15px;
+            border-radius: 15px;
+            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.05);
+            max-width: 700px;
+            margin-left: auto;
+            margin-right: auto;
+        }
+
+        .detected {
+            font-size: clamp(1.2rem, 4vw, 1.5rem);
+            color: #0284C7;
+            margin-top: 10px;
+            font-weight: 400;
+        }
+
+        .status {
+            margin-top: 8px;
+            color: #64748B;
+            font-size: 0.95rem;
+        }
+
+        .counts-list {
+            margin-top: 10px;
+            font-size: 0.95rem;
+            color: #334155;
+            text-align: center;
+        }
+
+        /* สำหรับหน้าจอโทรศัพท์มือถือ (Responsive for Mobile) */
+        @media (max-width: 600px) {
+            header {
+                padding: 14px 12px;
+            }
+            .container {
+                padding: 10px 8px;
+            }
+            .controls {
+                display: grid;
+                grid-template-columns: 1fr 1fr;
+                gap: 8px;
+            }
+            #btnSnapshot {
+                grid-column: span 2;
+            }
+        }
+    </style>
+</head>
+
+<body>
+
+    <header>
+        <h1>Website for detecting vehicles for Diddy</h1>
+        <p>Point your camera at a vehicle</p>
+    </header>
+
+    <div class="container">
+        <div class="camera-box">
+            <video id="video" autoplay playsinline muted></video>
+            <canvas id="canvas"></canvas>
+            
+            <div class="controls">
+                <button id="btnSwitchCamera" class="btn">🔄 Switch Camera</button>
+                <button id="btnTogglePause" class="btn">⏸️ Pause Scan</button>
+                <button id="btnSnapshot" class="btn">📸 Snapshot</button>
+            </div>
+        </div>
+
+        <div class="result">
+            <h2>Detected Vehicle</h2>
+            <div id="carType" class="detected">Waiting...</div>
+            <div id="status" class="status">Initializing...</div>
+            <div id="countsDisplay" class="counts-list"></div>
+        </div>
+    </div>
+
+    <script>
+        const video = document.getElementById("video");
+        const canvas = document.getElementById("canvas");
+        const ctx = canvas.getContext("2d");
+
+        const carType = document.getElementById("carType");
+        const statusText = document.getElementById("status");
+        const countsDisplay = document.getElementById("countsDisplay");
+        const btnSwitchCamera = document.getElementById("btnSwitchCamera");
+        const btnTogglePause = document.getElementById("btnTogglePause");
+        const btnSnapshot = document.getElementById("btnSnapshot");
+
+        let model;
+        let currentStream = null;
+        let currentFacingMode = "environment";
+        let isPaused = false;
+        let confidenceThreshold = 0.50;
+        let targetFPS = 20;
+        let fpsInterval = 1000 / targetFPS;
+        let lastFrameTime = 0;
+
+        // ฟังก์ชันเปิดใช้งานกล้อง
+        async function startCamera(facingMode = "environment") {
+            if (currentStream) {
+                currentStream.getTracks().forEach(track => track.stop());
+            }
+
+            const stream = await navigator.mediaDevices.getUserMedia({
+                video: {
+                    facingMode: facingMode
+                }
+            });
+            currentStream = stream;
+            video.srcObject = stream;
+
+            return new Promise((resolve) => {
+                video.onloadedmetadata = () => {
+                    canvas.width = video.videoWidth;
+                    canvas.height = video.videoHeight;
+                    resolve();
+                };
+            });
+        }
+
+        btnSwitchCamera.addEventListener("click", async () => {
+            currentFacingMode = currentFacingMode === "environment" ? "user" : "environment";
+            statusText.innerHTML = `Switching camera...`;
+            await startCamera(currentFacingMode);
+            statusText.innerHTML = "AI Ready! Point camera at a vehicle.";
+        });
+
+        btnTogglePause.addEventListener("click", () => {
+            isPaused = !isPaused;
+            if (isPaused) {
+                video.pause();
+                btnTogglePause.innerHTML = "▶️ Resume Scan";
+                statusText.innerHTML = "Paused";
+            } else {
+                video.play();
+                btnTogglePause.innerHTML = "⏸️ Pause Scan";
+                statusText.innerHTML = "Scanning...";
+                requestAnimationFrame(detectObjects);
+            }
+        });
+
+        btnSnapshot.addEventListener("click", () => {
+            if (!video.videoWidth) return;
+            const snapCanvas = document.createElement("canvas");
+            snapCanvas.width = video.videoWidth;
+            snapCanvas.height = video.videoHeight;
+            const snapCtx = snapCanvas.getContext("2d");
+            snapCtx.drawImage(video, 0, 0, snapCanvas.width, snapCanvas.height);
+            snapCtx.drawImage(canvas, 0, 0, snapCanvas.width, snapCanvas.height);
+
+            const link = document.createElement("a");
+            link.href = snapCanvas.toDataURL("image/png");
+            link.download = `vehicle-detection-${Date.now()}.png`;
+            link.click();
+        });
+
+        // ฟังก์ชันโหลดโมเดล AI (COCO-SSD)
+        async function loadModel() {
+            model = await cocoSsd.load();
+            statusText.innerHTML = "AI Ready! Point camera at a vehicle.";
+        }
+
+        // ฟังก์ชันตรวจจับประเภทยานพาหนะ
+        async function detectObjects(timestamp) {
+            if (isPaused) return;
+
+            if (canvas.width !== video.videoWidth || canvas.height !== video.videoHeight) {
+                if (video.videoWidth > 0 && video.videoHeight > 0) {
+                    canvas.width = video.videoWidth;
+                    canvas.height = video.videoHeight;
+                }
+            }
+
+
+
+            if (targetFPS > 0) {
+                const elapsed = timestamp - lastFrameTime;
+                if (elapsed < fpsInterval) {
+                    requestAnimationFrame(detectObjects);
+                    return;
+                }
+                lastFrameTime = timestamp - (elapsed % fpsInterval);
+            } else {
+                lastFrameTime = timestamp;
+            }
+
+            if (model && video.readyState === 4 && video.videoWidth > 0) {
+                try {
+                    const predictions = await model.detect(video);
+                    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+                    let detectedVehicles = [];
+                    let counts = { CAR: 0, MOTORCYCLE: 0, TRUCK: 0, BUS: 0 };
+                    const vehicleClasses = ["car", "truck", "bus", "motorcycle", "bicycle"];
+
+                    predictions.forEach(pred => {
+                        if (vehicleClasses.includes(pred.class) && pred.score >= confidenceThreshold) {
+                            const name = pred.class.toUpperCase();
+                            detectedVehicles.push(name);
+                            if (counts[name] !== undefined) counts[name]++;
+                            else if (pred.class === "bicycle") counts.MOTORCYCLE++;
+
+                            const [x, y, w, h] = pred.bbox;
+
+                            ctx.strokeStyle = "#00ffff";
+                            ctx.lineWidth = 4;
+                            ctx.strokeRect(x, y, w, h);
+
+                            ctx.fillStyle = "#00ffff";
+                            ctx.font = "bold 18px Arial";
+                            ctx.fillText(
+                                `${name} (${Math.round(pred.score * 100)}%)`,
+                                x,
+                                y > 20 ? y - 10 : y + 20
+                            );
+                        }
+                    });
+
+                    if (detectedVehicles.length > 0) {
+                        const uniqueVehicles = [...new Set(detectedVehicles)];
+                        carType.innerHTML = "Detected: " + uniqueVehicles.join(", ");
+                        carType.style.color = "#0284C7";
+                        
+                        let countsArr = [];
+                        for (const [key, val] of Object.entries(counts)) {
+                            if (val > 0) countsArr.push(`${key}: ${val}`);
+                        }
+                        countsDisplay.innerHTML = countsArr.join(" | ");
+                    } else {
+                        carType.innerHTML = "No vehicle detected";
+                        carType.style.color = "#64748B";
+                        countsDisplay.innerHTML = "";
+                    }
+                } catch (err) {
+                    console.warn("Detection frame skipped:", err);
+                }
+            }
+
+            requestAnimationFrame(detectObjects);
+        }
+
+        // ฟังก์ชันเริ่มต้นทำงานทั้งหมดตามลำดับ พร้อม Try-Catch ป้องกัน Error
+        async function init() {
+            try {
+                statusText.innerHTML = "Opening Camera...";
+                await startCamera();
+                statusText.innerHTML = "Loading AI Model...";
+                await loadModel();
+                requestAnimationFrame(detectObjects);
+            } catch (error) {
+                console.error("Initialization error:", error);
+                statusText.innerHTML = "Error: " + error.message;
+                statusText.style.color = "#EF4444";
+                carType.innerHTML = "Unable to start camera or load AI";
+            }
+        }
+
+        document.addEventListener("visibilitychange", () => {
+            if (document.hidden) {
+                isPaused = true;
+                video.pause();
+                btnTogglePause.innerHTML = "▶️ Resume Scan";
+                statusText.innerHTML = "Paused (Background)";
+            } else if (isPaused && statusText.innerHTML.includes("Background")) {
+                isPaused = false;
+                video.play();
+                btnTogglePause.innerHTML = "⏸️ Pause Scan";
+                statusText.innerHTML = "Scanning...";
+                requestAnimationFrame(detectObjects);
+            }
+        });
+
+        init();
+    </script>
+</body>
+
+</html>
